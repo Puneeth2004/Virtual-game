@@ -35,7 +35,7 @@ void main() {
 
   test('common rooms have open entrances; bedrooms are locked', () {
     const e = PgLayout.entrance;
-    expect(layout.canReach(e, const GridPoint(3, 3), canPassDoor: locked), isTrue);
+    expect(layout.canReach(e, const GridPoint(2, 5), canPassDoor: locked), isTrue);
     expect(layout.canReach(e, const GridPoint(15, 3), canPassDoor: locked), isTrue);
     for (final room in RoomId.bedrooms) {
       final inside = layout.doors[room]!.inside;

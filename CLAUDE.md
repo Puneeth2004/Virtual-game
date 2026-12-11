@@ -1,7 +1,8 @@
-# CLAUDE.md — Friends PG
+# CLAUDE.md — Frnds PG
 
-Friends PG is a mobile-first, 2D isometric virtual PG (paying-guest house) where faraway friends
-live together online: each has a private bedroom, and they meet in shared common rooms.
+Frnds PG is a private, landscape-first Android hangout for up to four friends who live far apart,
+recreating life in a college PG: each friend owns a bedroom, and the group meets in the sitting room
+and playroom, rings doorbells, plays games, watches things together and leaves notes and photos.
 
 ## Stack
 
@@ -15,58 +16,80 @@ live together online: each has a private bedroom, and they meet in shared common
 Backends are interfaces with stub implementations so the app runs with no keys or config files.
 Swap a stub by overriding its provider in `lib/state/providers.dart`.
 
+## Source of truth
+
+Mahitha's first-release spec (Dec 2026) is the product definition. The phased build plan lives in the
+project's "Frnds PG build plan" doc. Phase 0 (this code) matches the spec on a single device; later phases
+add the shared backend. Free first release; premium later: call from anywhere, personalized offline
+routines, group voting. The campfire idea is not committed.
+
 ## Architecture rules (every task must obey these)
 
 1. **Isometric projection.** 2:1 diamond grid, `tileWidth = 64.0`, `tileHeight = 32.0`
    (`lib/game/iso.dart`). Depth sort with the painter's algorithm:
    `priority = ((gridX + gridY) * 100).round()` (`depthPriority`). Moving avatars recompute it every frame.
-2. **Building layout (4-sharing PG).** 4 private bedrooms (101–104), 1 common Sitting Room with a
-   campfire and a **Wall of Memories** photo board, and 1 Play Room (Chess, Carrom, Scribble).
-   The floor plan lives in `lib/game/pg_layout.dart`.
-3. **Strict 3-layer social and privacy rules.**
-   - **Layer 1, always-on speech bubbles.** The bottom quick-chat bar is always visible. Sending text
-     spawns a comic speech bubble above the sender's avatar that follows them for 5 seconds.
-   - **Layer 2, outside doorbell.** All bedrooms are locked by default. Visitors cannot cross the doorway
-     until they ring the doorbell outside and the owner explicitly opens the door. The doorbell sends a
-     push notification to the owner's phone. **Only the owner can open their door; doors auto-shut**
-     a few seconds after opening. A visitor already inside can always walk out.
-   - **Layer 3, in-room telephone.** Every bedroom has a telephone. The Telephone HUD button is hidden
-     unless the player's avatar is physically inside a bedroom. Opening a door never enables the mic.
-     Voice connects via LiveKit **only** after a player rings the telephone and the other player
-     explicitly accepts.
-4. **Sitting room voice** is a shared group call joined with a **"Join call"** button. Entering the room
-   never joins automatically.
-5. **Architecture boundary.** Flame components do rendering, isometric math, hitboxes and smooth
-   60 FPS lerped movement only. Supabase, FCM, LiveKit and permission state live in Riverpod
-   providers. The game reads/writes them through the `ProviderContainer` it is given.
+2. **Building (the blueprint).** One floor, main entrance at the bottom, a straight hallway up the middle.
+   Left of the hallway: Sitting room, Bedroom A, Bedroom B. Right: Playroom, Bedroom C, Bedroom D.
+   Sitting room and playroom have open entrances. All four bedroom doors face the hallway and show the
+   owner's name. There are always four bedrooms; a three-player PG keeps one vacant. A bedroom's
+   interior (floor, furniture, avatars) is hidden until you are inside it. Floor plan:
+   `lib/game/pg_layout.dart`.
+3. **Controls.** Landscape-first Android. Joystick on the left; one context action button on the right
+   whose job depends on what you're near (claim room, ring doorbell, telephone, memory wall, TV, games).
+   Camera follows the avatar; a minimap shows the whole building. Quick-chat bar always visible; a sent
+   message shows as a speech bubble over the sender for 5 seconds.
+4. **Move-in.** A player picks a display name and an available character preset (each preset reserved
+   for one player), arrives at the main entrance, and claims a vacant bedroom. One owner per bedroom;
+   the first confirmed claim wins; room choices are fixed for the first release.
+5. **Bedroom privacy.**
+   - Bedrooms are locked. Only the owner walks through their own door.
+   - A visitor rings the doorbell; the owner gets a push notification and taps **Let in**. That pass is
+     for that one guest, lasts at most **30 seconds**, and the door shuts as soon as they cross the
+     threshold. The owner can **End visit**. A guest who leaves must ring again. A guest inside can
+     always walk out.
+   - Each bedroom has a telephone. Voice connects via LiveKit only after the other person explicitly
+     accepts; each person controls their own mic; leaving the call keeps you in the room; ending the
+     visit ends the room call. Speaking shows a talking animation.
+   - Door notes: anyone can leave a short signed note on any door; writers remove their own, owners
+     clear their door.
+6. **Shared rooms and voice.** Sitting room: sofas, TV, sound system, memory wall; **Join voice** is a
+   button (never automatic) and you can keep walking in the call. Playroom: Tic-tac-toe, Scribble,
+   Number Guessing, and a shared telephone that starts a group call others choose to join; walking out
+   of the playroom drops you from its call.
+7. **Offline avatars.** Stay in their bedroom with an **Offline** label and follow one shared routine
+   (sleep, yoga, eat, work) on **that player's local time** (`lib/game/schedule.dart`). A player who
+   loses connection is frozen in place for 1 minute, then returns to their bedroom routine.
+8. **Architecture boundary.** Flame components do rendering, isometric math, collision and smooth
+   movement only. Supabase, FCM, LiveKit, membership and permission state live in Riverpod providers
+   (`lib/state/providers.dart`). The game reads/writes them through the `ProviderContainer` it is given.
 
 ## Product decisions
 
 - Rooms can be decorated freely (no currency or unlock gates).
-- Offline friends' avatars follow **one fixed daily schedule for everyone**: sleep, yoga, eat, work
-  (`lib/game/schedule.dart`). Per-time-zone schedules are a future premium feature.
+- Isometric view kept (no earlier art exists to match). Placeholder art is drawn with Canvas.
 
 ## Code map
 
 ```
 lib/
-  main.dart                      app entry, ProviderContainer, GameWidget + HUD overlay
+  main.dart                      landscape lock, character picker, then GameWidget + HUD
   game/iso.dart                  grid <-> world math, depthPriority
-  game/pg_layout.dart            floor plan, rooms, doors, props, BFS pathfinding
-  game/schedule.dart             fixed offline-activity schedule
-  game/friends_pg_game.dart      FlameGame + world: tap-to-walk, door rules, camera
-  game/components/               floor, walls/doors, props, avatar + speech bubble
-  state/providers.dart           Riverpod: services, doors, player location, voice
+  game/pg_layout.dart            blueprint floor plan, doors, props, reachability
+  game/characters.dart           character presets
+  game/schedule.dart             shared offline routine on local time
+  game/friends_pg_game.dart      FlameGame + world: joystick movement, door rules, nearby actions
+  game/components/               floor (hidden interiors), walls/doors, props, avatar + speech bubble
+  state/providers.dart           Riverpod: services, me, residents, doors, location, voice
   services/services.dart         Auth / Realtime / Push / Voice interfaces + stubs
-  ui/hud.dart                    chat bar, doorbell, telephone, Join call buttons
-test/layout_test.dart            iso math, layout, door blocking, schedule
+  ui/                            HUD, joystick, minimap, character picker
+test/                            layout, schedule, claiming, doors, voice
 ```
 
 ## Commands
 
 ```
 flutter pub get
-flutter run            # any device, or: flutter run -d chrome
+flutter run            # Android device, or: flutter run -d chrome
 flutter analyze
 flutter test
 ```

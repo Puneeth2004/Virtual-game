@@ -21,14 +21,21 @@ abstract class RealtimeService {
 /// FCM: phone notifications (doorbell, telephone ringing).
 abstract class PushService {
   /// Sends "someone is at your door" to [ownerId]'s phone.
-  Future<void> ringDoorbell({required RoomId room, required String ownerId});
+  Future<void> ringDoorbell({
+    required RoomId room,
+    required String ownerId,
+    required String guestId,
+  });
 }
 
 /// LiveKit: voice. The mic is only ever opened after explicit acceptance.
 abstract class VoiceService {
   /// Rings the other person. Completes with true when they accept.
   Future<bool> ringTelephone({required RoomId room});
-  Future<void> joinSittingRoomCall();
+
+  /// Shared room call (sitting room, playroom). Joining is always opt-in.
+  Future<void> joinRoomCall(RoomId room);
+  Future<void> setMic({required bool enabled});
   Future<void> leave();
 }
 
@@ -38,7 +45,7 @@ abstract class VoiceService {
 
 class StubAuthService implements AuthService {
   @override
-  String get currentUserId => 'friend_1'; // owns Room 101
+  String get currentUserId => 'me';
 }
 
 class StubRealtimeService implements RealtimeService {
@@ -49,14 +56,18 @@ class StubRealtimeService implements RealtimeService {
 }
 
 class StubPushService implements PushService {
-  /// Called to simulate the owner tapping "Open" in their notification.
-  void Function(RoomId room)? simulateOwnerOpens;
+  /// Called to simulate the owner tapping "Let in" from the notification.
+  void Function(RoomId room, String guestId)? simulateOwnerLetsIn;
 
   @override
-  Future<void> ringDoorbell({required RoomId room, required String ownerId}) async {
+  Future<void> ringDoorbell({
+    required RoomId room,
+    required String ownerId,
+    required String guestId,
+  }) async {
     debugPrint('[push] doorbell -> $ownerId (${room.label})');
     await Future<void>.delayed(const Duration(seconds: 2));
-    simulateOwnerOpens?.call(room);
+    simulateOwnerLetsIn?.call(room, guestId);
   }
 }
 
@@ -69,7 +80,11 @@ class StubVoiceService implements VoiceService {
   }
 
   @override
-  Future<void> joinSittingRoomCall() async => debugPrint('[voice] joined sitting room call');
+  Future<void> joinRoomCall(RoomId room) async => debugPrint('[voice] joined ${room.label} call');
+
+  @override
+  Future<void> setMic({required bool enabled}) async =>
+      debugPrint('[voice] mic ${enabled ? 'on' : 'off'}');
 
   @override
   Future<void> leave() async => debugPrint('[voice] left call, mic off');

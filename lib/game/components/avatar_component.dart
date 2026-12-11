@@ -5,48 +5,58 @@ import 'package:flame/effects.dart';
 import 'package:flutter/painting.dart';
 
 import '../iso.dart';
+import '../characters.dart';
 import '../pg_layout.dart';
 
-/// A player avatar. Holds a continuous grid position and walks a tile path,
-/// interpolating smoothly every frame. Pure rendering + movement: no
-/// networking or permission logic lives here.
+/// A player avatar drawn from a [CharacterPreset]. Holds a continuous grid
+/// position; movement is driven by the joystick (local player) or by remote
+/// updates. Pure rendering + movement: no networking or permission logic.
 class AvatarComponent extends PositionComponent {
-  AvatarComponent({required this.name, required this.color, required GridPoint start})
-    : gx = start.x.toDouble(),
-      gy = start.y.toDouble(),
-      super(anchor: Anchor.center);
+  AvatarComponent({
+    required this.name,
+    required this.preset,
+    required GridPoint start,
+    this.isVisible,
+  }) : gx = start.x.toDouble(),
+       gy = start.y.toDouble(),
+       super(anchor: Anchor.center);
 
-  final String name;
-  final Color color;
+  String name;
+  CharacterPreset preset;
   double gx;
   double gy;
 
-  /// Tiles per second.
-  double speed = 4;
-  final List<GridPoint> _path = [];
-
-  /// Emoji status shown above offline friends (e.g. 💤).
+  /// Optional extra line under the name, e.g. "Offline · 💤 Sleeping".
   String? status;
 
-  /// Asked before stepping onto each tile; return false to stop walking.
-  bool Function(GridPoint next)? beforeStep;
+  /// Hidden when false (e.g. inside a bedroom you're not in).
+  bool Function()? isVisible;
+
+  /// Shows a talking animation while true (voice activity).
+  bool talking = false;
+
+  bool _moving = false;
+  double _t = 0;
 
   GridPoint get tile => GridPoint(gx.round(), gy.round());
-  bool get isMoving => _path.isNotEmpty;
 
-  void walk(List<GridPoint> path) {
-    _path
-      ..clear()
-      ..addAll(path);
-  }
-
-  void stop() => _path.clear();
-
-  /// Remote avatars: glide toward a target without a path.
   void teleportTo(GridPoint p) {
     gx = p.x.toDouble();
     gy = p.y.toDouble();
-    _path.clear();
+  }
+
+  /// Moves by (dx, dy) grid units, one axis at a time so walls are slid along.
+  /// [canStand] decides whether a tile may be entered.
+  void moveBy(double dx, double dy, bool Function(GridPoint tile) canStand) {
+    _moving = dx != 0 || dy != 0;
+    if (dx != 0) {
+      final nx = gx + dx;
+      if (canStand(GridPoint(nx.round(), gy.round()))) gx = nx;
+    }
+    if (dy != 0) {
+      final ny = gy + dy;
+      if (canStand(GridPoint(gx.round(), ny.round()))) gy = ny;
+    }
   }
 
   void say(String text) {
@@ -56,45 +66,88 @@ class AvatarComponent extends PositionComponent {
 
   @override
   void update(double dt) {
-    if (_path.isNotEmpty) {
-      final next = _path.first;
-      if (beforeStep != null && (gx.round() != next.x || gy.round() != next.y)) {
-        final arrivedAtCurrent = (gx - gx.round()).abs() < 0.001 && (gy - gy.round()).abs() < 0.001;
-        if (arrivedAtCurrent && !beforeStep!(next)) {
-          _path.clear();
-        }
-      }
-      if (_path.isNotEmpty) {
-        final dx = next.x - gx, dy = next.y - gy;
-        final dist = dx * dx + dy * dy;
-        final step = speed * dt;
-        if (dist <= step * step) {
-          gx = next.x.toDouble();
-          gy = next.y.toDouble();
-          _path.removeAt(0);
-        } else {
-          final norm = step / math.sqrt(dist);
-          gx += dx * norm;
-          gy += dy * norm;
-        }
-      }
-    }
+    _t += dt;
     position = gridToWorld(gx, gy);
     // +1 so an avatar draws above floor-level props on the same diagonal.
     priority = depthPriority(gx, gy) + 1;
   }
 
   @override
+  void renderTree(Canvas canvas) {
+    if (isVisible != null && !isVisible!()) return;
+    super.renderTree(canvas);
+  }
+
+  @override
   void render(Canvas canvas) {
+    final bob = _moving ? (math.sin(_t * 14) * 2).abs() : 0.0;
+    final p = preset;
     canvas
       ..drawOval(const Rect.fromLTWH(-12, -5, 24, 10), Paint()..color = const Color(0x33000000))
-      ..drawRRect(
-        RRect.fromRectAndRadius(const Rect.fromLTWH(-9, -30, 18, 28), const Radius.circular(8)),
-        Paint()..color = color,
-      )
-      ..drawCircle(const Offset(0, -38), 10, Paint()..color = const Color(0xFFFFE0BD));
+      ..save()
+      ..translate(0, -bob);
+    // Body: dress silhouette for female presets, straight for male.
+    final body = p.gender == Gender.female
+        ? (Path()
+            ..moveTo(-7, -30)
+            ..lineTo(7, -30)
+            ..lineTo(12, -2)
+            ..lineTo(-12, -2)
+            ..close())
+        : (Path()..addRRect(
+            RRect.fromRectAndRadius(const Rect.fromLTWH(-9, -30, 18, 28), const Radius.circular(6)),
+          ));
+    canvas
+      ..drawPath(body, Paint()..color = p.outfit)
+      ..drawCircle(const Offset(0, -38), 10, Paint()..color = p.skin);
+    _drawHair(canvas, p);
+    if (talking) {
+      final open = 1.5 + 1.5 * math.sin(_t * 20).abs();
+      canvas.drawOval(
+        Rect.fromCenter(center: const Offset(0, -33), width: 5, height: open),
+        Paint()..color = const Color(0xFF6D1B1B),
+      );
+    }
+    canvas.restore();
     _text(canvas, name, const Offset(0, 4), 10, const Color(0xFF333333));
-    if (status != null) _text(canvas, status!, const Offset(0, -66), 16, const Color(0xFF000000));
+    if (status != null) _text(canvas, status!, const Offset(0, 16), 9, const Color(0xFF555555));
+  }
+
+  void _drawHair(Canvas canvas, CharacterPreset p) {
+    final hair = Paint()..color = p.hair;
+    switch (p.hairStyle) {
+      case HairStyle.long:
+        canvas
+          ..drawArc(const Rect.fromLTWH(-11, -49, 22, 20), math.pi, math.pi, true, hair)
+          ..drawRect(const Rect.fromLTWH(-11, -40, 4, 16), hair)
+          ..drawRect(const Rect.fromLTWH(7, -40, 4, 16), hair);
+      case HairStyle.bun:
+        canvas
+          ..drawArc(const Rect.fromLTWH(-11, -49, 22, 20), math.pi, math.pi, true, hair)
+          ..drawCircle(const Offset(0, -51), 5, hair);
+      case HairStyle.bob:
+        canvas
+          ..drawArc(const Rect.fromLTWH(-12, -49, 24, 22), math.pi, math.pi, true, hair)
+          ..drawRect(const Rect.fromLTWH(-12, -39, 4, 8), hair)
+          ..drawRect(const Rect.fromLTWH(8, -39, 4, 8), hair);
+      case HairStyle.short:
+        canvas.drawArc(const Rect.fromLTWH(-10, -48, 20, 16), math.pi, math.pi, true, hair);
+      case HairStyle.spiky:
+        final spikes = Path()..moveTo(-10, -40);
+        for (var i = 0; i < 5; i++) {
+          spikes
+            ..lineTo(-8 + i * 4.5, -52)
+            ..lineTo(-6 + i * 4.5, -44);
+        }
+        spikes
+          ..lineTo(10, -40)
+          ..close();
+        canvas.drawPath(spikes, hair);
+      case HairStyle.curly:
+        for (var i = 0; i < 5; i++) {
+          canvas.drawCircle(Offset(-8 + i * 4.0, -46 + (i % 2) * 2.0), 4, hair);
+        }
+    }
   }
 
   void _text(Canvas canvas, String s, Offset at, double size, Color color) {

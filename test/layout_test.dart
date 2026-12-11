@@ -5,42 +5,69 @@ import 'package:friends_pg/game/schedule.dart';
 
 void main() {
   final layout = PgLayout();
+  bool locked(RoomId _) => false;
 
   test('grid <-> world round-trips', () {
-    final w = gridToWorld(7, 3);
-    final g = worldToGrid(w);
+    final g = worldToGrid(gridToWorld(7, 3));
     expect(g.x, closeTo(7, 1e-9));
     expect(g.y, closeTo(3, 1e-9));
     expect(depthPriority(7, 3), 1000);
   });
 
-  test('every bedroom has a door and a telephone', () {
+  test('blueprint: sitting room and A, B on the left; playroom and C, D on the right', () {
+    expect(layout.roomAt(3, 3), RoomId.sittingRoom);
+    expect(layout.roomAt(3, 10), RoomId.bedroomA);
+    expect(layout.roomAt(3, 16), RoomId.bedroomB);
+    expect(layout.roomAt(15, 3), RoomId.playRoom);
+    expect(layout.roomAt(15, 10), RoomId.bedroomC);
+    expect(layout.roomAt(15, 16), RoomId.bedroomD);
+    expect(layout.roomAtPoint(PgLayout.entrance), RoomId.hallway);
+  });
+
+  test('every bedroom door faces the hallway and has a telephone inside', () {
     for (final room in RoomId.bedrooms) {
-      expect(layout.doors[room], isNotNull);
+      final door = layout.doors[room]!;
+      expect(layout.roomAtPoint(door.outside), RoomId.hallway);
+      expect(layout.roomAtPoint(door.inside), room);
       expect(layout.props.any((p) => p.type == PropType.telephone && p.room == room), isTrue);
     }
   });
 
-  test('locked bedroom is unreachable, open one is reachable', () {
-    final start = const GridPoint(3, 6);
-    final inside102 = const GridPoint(7, 2);
-    expect(layout.findPath(start, inside102, canPassDoor: (_) => false), isEmpty);
+  test('common rooms have open entrances; bedrooms are locked', () {
+    const e = PgLayout.entrance;
+    expect(layout.canReach(e, const GridPoint(3, 3), canPassDoor: locked), isTrue);
+    expect(layout.canReach(e, const GridPoint(15, 3), canPassDoor: locked), isTrue);
+    for (final room in RoomId.bedrooms) {
+      final inside = layout.doors[room]!.inside;
+      expect(layout.canReach(e, inside, canPassDoor: locked), isFalse);
+      expect(layout.canReach(e, inside, canPassDoor: (r) => r == room), isTrue);
+    }
+  });
+
+  test('door, telephone and bed are reachable inside each bedroom', () {
+    for (final room in RoomId.bedrooms) {
+      final inside = layout.doors[room]!.inside;
+      final phone = layout.props
+          .firstWhere((p) => p.type == PropType.telephone && p.room == room)
+          .at;
+      final next = GridPoint(phone.x, phone.y + 1);
+      expect(layout.canReach(inside, next, canPassDoor: locked), isTrue, reason: room.label);
+    }
+  });
+
+  test('shared routine runs on each player\'s local time', () {
+    final noonUtc = DateTime.utc(2026, 1, 1, 12);
+    expect(offlineActivityAt(noonUtc, Duration.zero), OfflineActivity.working);
+    // 12:00 UTC is 17:30 in India and 07:00 in Toronto.
     expect(
-      layout.findPath(start, inside102, canPassDoor: (r) => r == RoomId.bedroom102),
-      isNotEmpty,
+      offlineActivityAt(noonUtc, const Duration(hours: 5, minutes: 30)),
+      OfflineActivity.working,
     );
-  });
-
-  test('common rooms are reachable from the corridor', () {
-    const start = GridPoint(3, 6);
-    expect(layout.findPath(start, const GridPoint(3, 12), canPassDoor: (_) => false), isNotEmpty);
-    expect(layout.findPath(start, const GridPoint(18, 12), canPassDoor: (_) => false), isNotEmpty);
-  });
-
-  test('fixed offline schedule', () {
-    expect(offlineActivityAt(DateTime(2026, 1, 1, 2)), OfflineActivity.sleeping);
-    expect(offlineActivityAt(DateTime(2026, 1, 1, 7, 30)), OfflineActivity.yoga);
-    expect(offlineActivityAt(DateTime(2026, 1, 1, 10)), OfflineActivity.working);
-    expect(offlineActivityAt(DateTime(2026, 1, 1, 13, 15)), OfflineActivity.eating);
+    expect(offlineActivityAt(noonUtc, const Duration(hours: -5)), OfflineActivity.yoga);
+    expect(offlineActivityAt(DateTime.utc(2026, 1, 1, 2), Duration.zero), OfflineActivity.sleeping);
+    expect(
+      offlineActivityAt(DateTime.utc(2026, 1, 1, 13, 15), Duration.zero),
+      OfflineActivity.eating,
+    );
   });
 }

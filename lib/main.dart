@@ -1,11 +1,19 @@
 import 'package:flame/game.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'game/friends_pg_game.dart';
+import 'state/providers.dart';
+import 'ui/character_picker.dart';
 import 'ui/hud.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await SystemChrome.setPreferredOrientations([
+    DeviceOrientation.landscapeLeft,
+    DeviceOrientation.landscapeRight,
+  ]);
   final container = ProviderContainer();
   runApp(
     UncontrolledProviderScope(
@@ -15,29 +23,40 @@ void main() {
   );
 }
 
-class FriendsPgApp extends StatefulWidget {
+class FriendsPgApp extends ConsumerWidget {
   const FriendsPgApp({super.key, required this.container});
   final ProviderContainer container;
 
   @override
-  State<FriendsPgApp> createState() => _FriendsPgAppState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final chosen = ref.watch(meProvider.select((m) => m.preset != null));
+    return MaterialApp(
+      title: 'Frnds PG',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(colorSchemeSeed: const Color(0xFFE57373), useMaterial3: true),
+      home: chosen ? _PgScreen(container: container) : const CharacterPicker(),
+    );
+  }
 }
 
-class _FriendsPgAppState extends State<FriendsPgApp> {
+class _PgScreen extends StatefulWidget {
+  const _PgScreen({required this.container});
+  final ProviderContainer container;
+
+  @override
+  State<_PgScreen> createState() => _PgScreenState();
+}
+
+class _PgScreenState extends State<_PgScreen> {
   late final game = FriendsPgGame(widget.container);
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Friends PG',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(colorSchemeSeed: const Color(0xFFE57373), useMaterial3: true),
-    home: Scaffold(
-      body: Stack(
-        children: [
-          GameWidget(game: game),
-          Hud(game: game),
-        ],
-      ),
+  Widget build(BuildContext context) => Scaffold(
+    body: Stack(
+      children: [
+        GameWidget(game: game),
+        Hud(game: game),
+      ],
     ),
   );
 }

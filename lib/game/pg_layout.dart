@@ -1,30 +1,39 @@
 import 'dart:collection';
 import 'dart:math';
 
-/// Every walkable area in the PG.
+/// Every area of the PG.
 enum RoomId {
-  bedroom101('Room 101', 'friend_1'),
-  bedroom102('Room 102', 'friend_2'),
-  bedroom103('Room 103', 'friend_3'),
-  bedroom104('Room 104', 'friend_4'),
-  corridor('Corridor', null),
-  sittingRoom('Sitting Room', null),
-  playRoom('Play Room', null);
+  bedroomA('Bedroom A'),
+  bedroomB('Bedroom B'),
+  bedroomC('Bedroom C'),
+  bedroomD('Bedroom D'),
+  hallway('Hallway'),
+  sittingRoom('Sitting Room'),
+  playRoom('Playroom');
 
-  const RoomId(this.label, this.ownerId);
+  const RoomId(this.label);
   final String label;
 
-  /// Player who owns this room (bedrooms only).
-  final String? ownerId;
+  bool get isBedroom => index <= 3;
 
-  bool get isBedroom => ownerId != null;
-
-  static const bedrooms = [bedroom101, bedroom102, bedroom103, bedroom104];
+  static const bedrooms = [bedroomA, bedroomB, bedroomC, bedroomD];
 }
 
 enum TileType { wall, floor, door }
 
-enum PropType { bed, desk, telephone, campfire, memoryWall, sofa, chess, carrom, scribble }
+enum PropType {
+  bed,
+  desk,
+  telephone,
+  memoryWall,
+  sofa,
+  tv,
+  soundSystem,
+  ticTacToe,
+  scribble,
+  numberGuess,
+  entranceMat,
+}
 
 class GridPoint {
   const GridPoint(this.x, this.y);
@@ -40,35 +49,47 @@ class GridPoint {
 }
 
 class Prop {
-  const Prop(this.type, this.at, {this.room, this.blocking = true});
+  const Prop(this.type, this.at, {required this.room, this.blocking = true});
   final PropType type;
   final GridPoint at;
-  final RoomId? room;
+  final RoomId room;
   final bool blocking;
 }
 
-/// The fixed floor plan of the 4-sharing PG.
+/// A bedroom door: the door tile, the hallway tile in front of it (doorbell,
+/// notes) and the first tile inside.
+class Door {
+  const Door(this.room, this.tile, this.outside, this.inside);
+  final RoomId room;
+  final GridPoint tile;
+  final GridPoint outside;
+  final GridPoint inside;
+}
+
+/// The floor plan from Mahitha's blueprint: one floor, main entrance at the
+/// bottom, a straight hallway up the middle.
 ///
 /// ```
-///  y0  #####################   x: 0..20
-///  y1  #101 #102 #103 #104#    bedrooms (interior 4x3 each)
-///  y4  ###D####D####D####D##   doors (one per bedroom)
-///  y5  #   corridor        #
-///  y7  ####..#########..####   openings
-///  y8  # sitting  # play   #
-///  y14 #####################
+///            x: 0      7   11      18
+///  y 1..6    | Sitting  | H |  Play   |   open entrances
+///  y 8..12   | Bed A    D H D  Bed C  |   doors face the hallway
+///  y 14..18  | Bed B    D H D  Bed D  |
+///  y 19      |          | E |         |   E = main entrance
 /// ```
 class PgLayout {
   PgLayout() {
     _build();
   }
 
-  static const int width = 21;
-  static const int height = 15;
+  static const int width = 19;
+  static const int height = 21;
+
+  /// Where everyone arrives.
+  static const entrance = GridPoint(9, 19);
 
   final _tiles = List.generate(height, (_) => List.filled(width, TileType.wall));
   final _rooms = List.generate(height, (_) => List<RoomId?>.filled(width, null));
-  final Map<RoomId, GridPoint> doors = {};
+  final Map<RoomId, Door> doors = {};
   final List<Prop> props = [];
 
   TileType tileAt(int x, int y) =>
@@ -77,18 +98,13 @@ class PgLayout {
   RoomId? roomAt(int x, int y) =>
       (x < 0 || y < 0 || x >= width || y >= height) ? null : _rooms[y][x];
 
-  /// The bedroom a door tile belongs to, if any.
-  RoomId? doorRoomAt(GridPoint p) {
-    for (final e in doors.entries) {
-      if (e.value == p) return e.key;
+  RoomId? roomAtPoint(GridPoint p) => roomAt(p.x, p.y);
+
+  Door? doorAtTile(GridPoint p) {
+    for (final d in doors.values) {
+      if (d.tile == p) return d;
     }
     return null;
-  }
-
-  /// Corridor tile directly outside a bedroom door: where the doorbell is.
-  GridPoint doorbellSpot(RoomId room) {
-    final d = doors[room]!;
-    return GridPoint(d.x, d.y + 1);
   }
 
   void _fill(int x0, int x1, int y0, int y1, RoomId room) {
@@ -101,100 +117,95 @@ class PgLayout {
   }
 
   void _build() {
-    for (var i = 0; i < 4; i++) {
-      final room = RoomId.bedrooms[i];
-      final x0 = 1 + 5 * i;
-      _fill(x0, x0 + 3, 1, 3, room);
-      final door = GridPoint(x0 + 2, 4);
-      _tiles[door.y][door.x] = TileType.door;
-      _rooms[door.y][door.x] = room;
-      doors[room] = door;
+    _fill(8, 10, 1, 19, RoomId.hallway);
+    _fill(1, 6, 1, 6, RoomId.sittingRoom);
+    _fill(12, 17, 1, 6, RoomId.playRoom);
+    // Open entrances into the common rooms.
+    _fill(7, 7, 3, 4, RoomId.sittingRoom);
+    _fill(11, 11, 3, 4, RoomId.playRoom);
+
+    void bedroom(RoomId room, {required bool left, required int y0}) {
+      final x0 = left ? 1 : 12, x1 = left ? 6 : 17;
+      _fill(x0, x1, y0, y0 + 4, room);
+      final doorY = y0 + 2;
+      final doorX = left ? 7 : 11;
+      _tiles[doorY][doorX] = TileType.door;
+      _rooms[doorY][doorX] = room;
+      doors[room] = Door(
+        room,
+        GridPoint(doorX, doorY),
+        GridPoint(left ? 8 : 10, doorY),
+        GridPoint(left ? 6 : 12, doorY),
+      );
+      final far = left ? x0 : x1, near = left ? x1 : x0;
       props
-        ..add(Prop(PropType.bed, GridPoint(x0, 1), room: room))
-        ..add(Prop(PropType.desk, GridPoint(x0 + 3, 1), room: room))
-        ..add(Prop(PropType.telephone, GridPoint(x0 + 3, 3), room: room));
+        ..add(Prop(PropType.bed, GridPoint(far, y0), room: room))
+        ..add(Prop(PropType.desk, GridPoint(far, y0 + 4), room: room))
+        ..add(Prop(PropType.telephone, GridPoint(near, y0), room: room));
     }
-    _fill(1, 19, 5, 6, RoomId.corridor);
-    // Openings from the corridor into the common rooms.
-    _fill(4, 5, 7, 7, RoomId.corridor);
-    _fill(14, 15, 7, 7, RoomId.corridor);
-    _fill(1, 9, 8, 13, RoomId.sittingRoom);
-    _fill(11, 19, 8, 13, RoomId.playRoom);
+
+    bedroom(RoomId.bedroomA, left: true, y0: 8);
+    bedroom(RoomId.bedroomB, left: true, y0: 14);
+    bedroom(RoomId.bedroomC, left: false, y0: 8);
+    bedroom(RoomId.bedroomD, left: false, y0: 14);
 
     props.addAll(const [
-      Prop(PropType.memoryWall, GridPoint(1, 9), room: RoomId.sittingRoom),
-      Prop(PropType.memoryWall, GridPoint(1, 10), room: RoomId.sittingRoom),
-      Prop(PropType.campfire, GridPoint(5, 11), room: RoomId.sittingRoom),
-      Prop(PropType.sofa, GridPoint(7, 11), room: RoomId.sittingRoom),
-      Prop(PropType.sofa, GridPoint(5, 13), room: RoomId.sittingRoom),
-      Prop(PropType.chess, GridPoint(13, 10), room: RoomId.playRoom),
-      Prop(PropType.carrom, GridPoint(17, 10), room: RoomId.playRoom),
-      Prop(PropType.scribble, GridPoint(15, 13), room: RoomId.playRoom),
+      Prop(PropType.memoryWall, GridPoint(2, 1), room: RoomId.sittingRoom),
+      Prop(PropType.memoryWall, GridPoint(3, 1), room: RoomId.sittingRoom),
+      Prop(PropType.memoryWall, GridPoint(4, 1), room: RoomId.sittingRoom),
+      Prop(PropType.tv, GridPoint(1, 4), room: RoomId.sittingRoom),
+      Prop(PropType.soundSystem, GridPoint(1, 6), room: RoomId.sittingRoom),
+      Prop(PropType.sofa, GridPoint(4, 4), room: RoomId.sittingRoom),
+      Prop(PropType.sofa, GridPoint(4, 5), room: RoomId.sittingRoom),
+      Prop(PropType.ticTacToe, GridPoint(14, 2), room: RoomId.playRoom),
+      Prop(PropType.scribble, GridPoint(17, 2), room: RoomId.playRoom),
+      Prop(PropType.numberGuess, GridPoint(15, 5), room: RoomId.playRoom),
+      Prop(PropType.telephone, GridPoint(17, 6), room: RoomId.playRoom),
+      Prop(PropType.entranceMat, entrance, room: RoomId.hallway, blocking: false),
     ]);
   }
 
   bool _blockedByProp(GridPoint p) => props.any((prop) => prop.blocking && prop.at == p);
 
   /// Whether an avatar may stand on [p]. Doors are passable only when
-  /// [canPassDoor] says so (open, or the walker is the owner).
+  /// [canPassDoor] says so.
   bool isWalkable(GridPoint p, {required bool Function(RoomId room) canPassDoor}) {
     switch (tileAt(p.x, p.y)) {
       case TileType.wall:
         return false;
       case TileType.door:
-        return canPassDoor(doorRoomAt(p)!);
+        return canPassDoor(doorAtTile(p)!.room);
       case TileType.floor:
         return !_blockedByProp(p);
     }
   }
 
-  /// Breadth-first shortest path from [from] to [to] (excluding [from]).
-  /// Returns an empty list when unreachable.
-  List<GridPoint> findPath(
-    GridPoint from,
-    GridPoint to, {
-    required bool Function(RoomId room) canPassDoor,
-  }) {
-    if (from == to) return const [];
-    if (!isWalkable(to, canPassDoor: canPassDoor)) return const [];
-    final prev = <GridPoint, GridPoint>{};
-    final queue = Queue<GridPoint>()..add(from);
-    final seen = {from};
-    const dirs = [GridPoint(1, 0), GridPoint(-1, 0), GridPoint(0, 1), GridPoint(0, -1)];
-    while (queue.isNotEmpty) {
-      final cur = queue.removeFirst();
-      if (cur == to) break;
-      for (final d in dirs) {
-        final n = GridPoint(cur.x + d.x, cur.y + d.y);
-        if (seen.contains(n) || !isWalkable(n, canPassDoor: canPassDoor)) continue;
-        seen.add(n);
-        prev[n] = cur;
-        queue.add(n);
-      }
-    }
-    if (!prev.containsKey(to)) return const [];
-    final path = <GridPoint>[];
-    for (var p = to; p != from; p = prev[p]!) {
-      path.add(p);
-    }
-    return path.reversed.toList();
+  /// Props within [radius] tiles of a continuous grid position, nearest first.
+  List<Prop> propsNear(double gx, double gy, {double radius = 1.5}) {
+    double d(Prop p) => sqrt(pow(p.at.x - gx, 2) + pow(p.at.y - gy, 2));
+    final near = props.where((p) => p.type != PropType.entranceMat && d(p) <= radius).toList()
+      ..sort((a, b) => d(a).compareTo(d(b)));
+    return near;
   }
 
-  /// Nearest walkable tile to [target] (used when a tap lands on a prop/wall).
-  GridPoint nearestWalkable(GridPoint target, {required bool Function(RoomId) canPassDoor}) {
-    GridPoint? best;
-    var bestD = double.infinity;
-    for (var y = 0; y < height; y++) {
-      for (var x = 0; x < width; x++) {
-        final p = GridPoint(x, y);
-        if (!isWalkable(p, canPassDoor: canPassDoor)) continue;
-        final d = pow(x - target.x, 2) + pow(y - target.y, 2);
-        if (d < bestD) {
-          bestD = d.toDouble();
-          best = p;
-        }
+  /// Whether [to] can be walked to from [from] (4-way steps). Used by tests
+  /// now, and later to keep the door and telephone reachable when decorating.
+  bool canReach(GridPoint from, GridPoint to, {required bool Function(RoomId room) canPassDoor}) {
+    final seen = {from};
+    final queue = Queue<GridPoint>()..add(from);
+    while (queue.isNotEmpty) {
+      final cur = queue.removeFirst();
+      if (cur == to) return true;
+      for (final d in const [
+        GridPoint(1, 0),
+        GridPoint(-1, 0),
+        GridPoint(0, 1),
+        GridPoint(0, -1),
+      ]) {
+        final n = GridPoint(cur.x + d.x, cur.y + d.y);
+        if (seen.add(n) && isWalkable(n, canPassDoor: canPassDoor)) queue.add(n);
       }
     }
-    return best ?? target;
+    return false;
   }
 }

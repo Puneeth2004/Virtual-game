@@ -1,18 +1,20 @@
-/// What an offline friend's avatar is doing. One fixed schedule for everyone
-/// (per-time-zone schedules are a planned premium feature).
+/// What an offline friend's avatar is doing. Everyone shares one routine,
+/// run on each player's own local time. (Personalized routines are a
+/// planned premium feature.)
 enum OfflineActivity {
-  sleeping('💤', 'sleeping'),
-  yoga('🧘', 'doing yoga'),
-  eating('🍜', 'eating'),
-  working('💻', 'working');
+  sleeping('💤', 'Sleeping'),
+  yoga('🧘', 'Yoga'),
+  eating('🍜', 'Eating'),
+  working('💻', 'Working');
 
   const OfflineActivity(this.emoji, this.label);
   final String emoji;
   final String label;
 }
 
-OfflineActivity offlineActivityAt(DateTime time) {
-  final h = time.hour;
+/// [utcOffset] is the player's own time-zone offset.
+OfflineActivity offlineActivityAt(DateTime nowUtc, Duration utcOffset) {
+  final h = nowUtc.toUtc().add(utcOffset).hour;
   if (h >= 23 || h < 7) return OfflineActivity.sleeping;
   if (h < 8) return OfflineActivity.yoga;
   if (h < 9) return OfflineActivity.eating;

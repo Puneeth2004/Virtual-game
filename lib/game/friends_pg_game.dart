@@ -1,8 +1,9 @@
-import 'dart:ui';
+import 'dart:math' as math;
 
 import 'package:flame/components.dart';
-import 'package:flame/events.dart';
 import 'package:flame/game.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../state/providers.dart';
@@ -10,11 +11,10 @@ import 'components/avatar_component.dart';
 import 'components/block_component.dart';
 import 'components/floor_component.dart';
 import 'components/prop_component.dart';
-import 'iso.dart';
 import 'pg_layout.dart';
 import 'schedule.dart';
 
-/// The Flame side of Friends PG: rendering, iso math, movement.
+/// The Flame side of Frnds PG: rendering, iso math, movement.
 /// All backend / permission state is read from and written to Riverpod
 /// through [container]; nothing here talks to Supabase, FCM or LiveKit.
 class FriendsPgGame extends FlameGame<PgWorld> {
@@ -22,8 +22,13 @@ class FriendsPgGame extends FlameGame<PgWorld> {
 
   final ProviderContainer container;
 
+  /// Joystick input from the HUD, each axis in [-1, 1] (screen space).
+  Offset joystick = Offset.zero;
+
+  /// The local player's continuous grid position, for the minimap.
+  final playerGrid = ValueNotifier<Offset>(Offset.zero);
+
   PgLayout get layout => container.read(layoutProvider);
-  String get myId => container.read(authServiceProvider).currentUserId;
 
   @override
   Color backgroundColor() => const Color(0xFF2B2D42);
@@ -40,25 +45,41 @@ class FriendsPgGame extends FlameGame<PgWorld> {
   }
 }
 
-class PgWorld extends World with TapCallbacks, HasGameReference<FriendsPgGame> {
+class PgWorld extends World with HasGameReference<FriendsPgGame> {
   late final AvatarComponent player;
   final _doors = <RoomId, DoorComponent>{};
-  final _friends = <AvatarComponent>[];
+  final _residents = <String, AvatarComponent>{};
   double _scheduleTimer = 0;
+
+  /// Tiles per second at full joystick tilt.
+  static const speed = 3.5;
 
   PgLayout get layout => game.layout;
   ProviderContainer get container => game.container;
+  RoomId? get myRoom => container.read(myRoomProvider);
+  String get myId => container.read(meProvider).userId;
 
-  /// Open doors, your own door, and the door of a room you're inside
-  /// (so a visitor can always leave) are passable.
-  bool _canPassDoor(RoomId room) =>
-      container.read(doorsProvider).contains(room) ||
-      room.ownerId == game.myId ||
-      layout.roomAt(player.tile.x, player.tile.y) == room;
+  /// The room the player is standing in (a door tile counts as the hallway).
+  RoomId? get currentRoom {
+    final t = player.tile;
+    if (layout.tileAt(t.x, t.y) == TileType.door) return RoomId.hallway;
+    return layout.roomAt(t.x, t.y);
+  }
+
+  /// Bedroom interiors are only visible from inside.
+  bool isRevealed(RoomId room) => !room.isBedroom || currentRoom == room;
+
+  /// Door rule: your own door, a pass that names you, or leaving the room
+  /// you're in.
+  bool _canPassDoor(RoomId room) {
+    if (room == myRoom) return true;
+    if (container.read(doorsProvider)[room]?.guestId == myId) return true;
+    return layout.roomAtPoint(player.tile) == room;
+  }
 
   @override
   Future<void> onLoad() async {
-    add(FloorComponent(layout));
+    add(FloorComponent(layout, isRevealed: isRevealed));
     for (var y = 0; y < PgLayout.height; y++) {
       for (var x = 0; x < PgLayout.width; x++) {
         if (layout.tileAt(x, y) == TileType.wall && _touchesFloor(x, y)) {
@@ -66,41 +87,23 @@ class PgWorld extends World with TapCallbacks, HasGameReference<FriendsPgGame> {
         }
       }
     }
-    for (final e in layout.doors.entries) {
-      final door = DoorComponent(e.value, e.key);
-      _doors[e.key] = door;
-      add(door);
+    for (final door in layout.doors.values) {
+      final c = DoorComponent(door);
+      _doors[door.room] = c;
+      add(c);
     }
     for (final prop in layout.props) {
-      add(PropComponent(prop));
+      add(PropComponent(prop, isRevealed: isRevealed));
     }
 
-    player = AvatarComponent(
-      name: 'You',
-      color: const Color(0xFFE57373),
-      start: const GridPoint(3, 6),
-    )..beforeStep = _beforePlayerStep;
+    final me = container.read(meProvider);
+    final start = myRoom != null ? layout.doors[myRoom]!.inside : PgLayout.entrance;
+    player = AvatarComponent(name: me.displayName, preset: me.preset!, start: start);
     add(player);
     game.camera.follow(player);
 
-    // Offline friends follow the fixed daily schedule inside their rooms.
-    const colors = [Color(0xFF64B5F6), Color(0xFF81C784), Color(0xFFFFB74D)];
-    for (var i = 1; i < 4; i++) {
-      final room = RoomId.bedrooms[i];
-      final friend = AvatarComponent(
-        name: room.ownerId!.replaceAll('_', ' '),
-        color: colors[i - 1],
-        start: GridPoint(2 + 5 * i, 2),
-      );
-      _friends.add(friend);
-      add(friend);
-    }
-    _applySchedule();
-
-    container.listen<Set<RoomId>>(doorsProvider, (_, open) {
-      for (final e in _doors.entries) {
-        e.value.isOpen = open.contains(e.key);
-      }
+    container.listen<Map<RoomId, Resident>>(residentsProvider, (_, residents) {
+      _syncResidents(residents);
     }, fireImmediately: true);
   }
 
@@ -113,72 +116,144 @@ class PgWorld extends World with TapCallbacks, HasGameReference<FriendsPgGame> {
     return false;
   }
 
+  /// Door labels, plus an avatar for every other resident.
+  void _syncResidents(Map<RoomId, Resident> residents) {
+    for (final e in _doors.entries) {
+      e.value.label = residents[e.key]?.displayName ?? 'Vacant';
+    }
+    for (final e in residents.entries) {
+      final r = e.value;
+      if (r.userId == myId || _residents.containsKey(r.userId)) continue;
+      final room = e.key;
+      final avatar = AvatarComponent(
+        name: r.displayName,
+        preset: r.preset,
+        start: layout.doors[room]!.inside,
+        isVisible: () => isRevealed(room),
+      );
+      _residents[r.userId] = avatar;
+      add(avatar);
+    }
+    _applySchedule();
+  }
+
+  /// Offline avatars stay in their bedroom and follow the shared routine on
+  /// their owner's local time.
   void _applySchedule() {
-    final activity = offlineActivityAt(DateTime.now());
-    for (var i = 0; i < _friends.length; i++) {
-      final x0 = 1 + 5 * (i + 1);
-      final spot = switch (activity) {
-        OfflineActivity.sleeping => GridPoint(x0 + 1, 1), // beside the bed
-        OfflineActivity.working => GridPoint(x0 + 3, 2), // at the desk
-        OfflineActivity.yoga => GridPoint(x0 + 1, 2),
-        OfflineActivity.eating => GridPoint(x0, 3),
-      };
-      _friends[i]
-        ..teleportTo(spot)
-        ..status = activity.emoji;
+    final residents = container.read(residentsProvider);
+    for (final e in residents.entries) {
+      final avatar = _residents[e.value.userId];
+      if (avatar == null || e.value.online) continue;
+      final activity = offlineActivityAt(DateTime.now().toUtc(), e.value.utcOffset);
+      avatar
+        ..teleportTo(_spotFor(e.key, activity))
+        ..status = 'Offline · ${activity.emoji} ${activity.label}';
     }
   }
 
-  /// Door rules: owner's door opens for them automatically; anyone else's
-  /// door must already be open (owner opened it after the doorbell).
-  bool _beforePlayerStep(GridPoint next) {
-    if (layout.tileAt(next.x, next.y) != TileType.door) return true;
-    final room = layout.doorRoomAt(next)!;
-    if (room.ownerId == game.myId) {
-      container.read(doorsProvider.notifier).open(room);
-      return true;
+  GridPoint _spotFor(RoomId room, OfflineActivity activity) {
+    final props = layout.props.where((p) => p.room == room);
+    GridPoint beside(PropType t) {
+      final at = props.firstWhere((p) => p.type == t).at;
+      final inside = layout.doors[room]!.inside;
+      // One step from the prop toward the door side of the room.
+      return GridPoint(at.x + (inside.x > at.x ? 1 : -1), at.y);
     }
-    final leaving = layout.roomAt(player.tile.x, player.tile.y) == room;
-    return leaving || container.read(doorsProvider).contains(room);
-  }
 
-  @override
-  void onTapUp(TapUpEvent event) {
-    final g = worldToGrid(event.localPosition);
-    var target = GridPoint(g.x.round(), g.y.round());
-    final targetRoom = layout.roomAt(target.x, target.y);
-    // Tapping inside someone else's locked room walks you to their doorbell.
-    if (targetRoom != null && targetRoom.isBedroom && !_canPassDoor(targetRoom)) {
-      target = layout.doorbellSpot(targetRoom);
-    }
-    if (!layout.isWalkable(target, canPassDoor: _canPassDoor)) {
-      target = layout.nearestWalkable(target, canPassDoor: _canPassDoor);
-    }
-    player.walk(layout.findPath(player.tile, target, canPassDoor: _canPassDoor));
+    return switch (activity) {
+      OfflineActivity.sleeping => beside(PropType.bed),
+      OfflineActivity.working => beside(PropType.desk),
+      OfflineActivity.yoga || OfflineActivity.eating => GridPoint(
+        (layout.doors[room]!.inside.x + beside(PropType.bed).x) ~/ 2,
+        layout.doors[room]!.inside.y,
+      ),
+    };
   }
 
   @override
   void update(double dt) {
+    _move(dt);
     super.update(dt);
+
     _scheduleTimer += dt;
     if (_scheduleTimer > 30) {
       _scheduleTimer = 0;
       _applySchedule();
     }
 
-    final t = player.tile;
-    RoomId? doorbellFor;
-    for (final room in RoomId.bedrooms) {
-      if (room.ownerId != game.myId &&
-          layout.doorbellSpot(room) == t &&
-          !container.read(doorsProvider).contains(room)) {
-        doorbellFor = room;
+    final passes = container.read(doorsProvider);
+    final mine = myRoom;
+    final here = currentRoom;
+
+    // A guest's pass is used up as soon as they're over the threshold.
+    for (final e in passes.entries) {
+      if (e.value.guestId == myId && here == e.key) {
+        container.read(doorsProvider.notifier).close(e.key);
       }
     }
-    var room = layout.roomAt(t.x, t.y);
-    if (room != null && layout.tileAt(t.x, t.y) == TileType.door) room = RoomId.corridor;
+    // Doors look open while a pass is live or the owner is at their door.
+    for (final e in _doors.entries) {
+      final ownerNear = e.key == mine && _dist(player, e.value.door.tile) < 1.6;
+      e.value.isOpen = passes.containsKey(e.key) || ownerNear;
+    }
+
+    // Leaving the playroom drops you from its group call.
+    final voice = container.read(voiceProvider);
+    if (voice.status == VoiceStatus.inPlayroomCall && here != RoomId.playRoom) {
+      container.read(voiceProvider.notifier).leave();
+    }
+
     container
         .read(playerLocationProvider.notifier)
-        .update(PlayerLocation(room: room, doorbellFor: doorbellFor));
+        .update(PlayerLocation(room: here, action: _nearbyAction(passes)));
+    game.playerGrid.value = Offset(player.gx, player.gy);
+  }
+
+  void _move(double dt) {
+    final j = game.joystick;
+    final mag = math.min(1.0, j.distance);
+    if (mag < 0.1) {
+      player.moveBy(0, 0, (_) => true);
+      return;
+    }
+    // Screen direction -> grid direction (inverse of the 2:1 projection).
+    final a = j.dx / 32, b = j.dy / 16;
+    var dgx = (a + b) / 2, dgy = (b - a) / 2;
+    final len = math.sqrt(dgx * dgx + dgy * dgy);
+    dgx = dgx / len * mag * speed * dt;
+    dgy = dgy / len * mag * speed * dt;
+    player.moveBy(dgx, dgy, (t) => layout.isWalkable(t, canPassDoor: _canPassDoor));
+  }
+
+  double _dist(AvatarComponent a, GridPoint p) =>
+      math.sqrt(math.pow(a.gx - p.x, 2) + math.pow(a.gy - p.y, 2));
+
+  NearbyAction? _nearbyAction(Map<RoomId, DoorPass> passes) {
+    final residents = container.read(residentsProvider);
+    for (final door in layout.doors.values) {
+      if (_dist(player, door.outside) > 1.2) continue;
+      final owner = residents[door.room];
+      if (owner == null && myRoom == null) {
+        return NearbyAction(ActionKind.claimRoom, room: door.room);
+      }
+      if (owner != null && owner.userId != myId && passes[door.room]?.guestId != myId) {
+        return NearbyAction(ActionKind.ringDoorbell, room: door.room);
+      }
+    }
+    for (final prop in layout.propsNear(player.gx, player.gy, radius: 1.5)) {
+      final kind = switch (prop.type) {
+        PropType.telephone => ActionKind.telephone,
+        PropType.memoryWall => ActionKind.memoryWall,
+        PropType.tv => ActionKind.tv,
+        PropType.soundSystem => ActionKind.soundSystem,
+        PropType.sofa => ActionKind.sofa,
+        PropType.ticTacToe => ActionKind.ticTacToe,
+        PropType.scribble => ActionKind.scribble,
+        PropType.numberGuess => ActionKind.numberGuess,
+        _ => null,
+      };
+      if (kind != null && isRevealed(prop.room)) return NearbyAction(kind, room: prop.room);
+    }
+    return null;
   }
 }

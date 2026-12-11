@@ -24,14 +24,22 @@ enum TileType { wall, floor, door }
 enum PropType {
   bed,
   desk,
+  wardrobe,
+  bookshelf,
+  plant,
+  rug,
   telephone,
   memoryWall,
   sofa,
+  armchair,
+  coffeeTable,
   tv,
   soundSystem,
   ticTacToe,
   scribble,
   numberGuess,
+  beanBag,
+  toyShelf,
   entranceMat,
 }
 
@@ -48,12 +56,35 @@ class GridPoint {
   String toString() => '($x, $y)';
 }
 
+/// A piece of furniture. [at] is its top-left tile; it covers [w] x [h] tiles.
 class Prop {
-  const Prop(this.type, this.at, {required this.room, this.blocking = true});
+  const Prop(
+    this.type,
+    this.at, {
+    required this.room,
+    this.w = 1,
+    this.h = 1,
+    this.blocking = true,
+    this.flip = false,
+  });
   final PropType type;
   final GridPoint at;
   final RoomId room;
+  final int w;
+  final int h;
   final bool blocking;
+
+  /// Mirror the art (used for rooms on the right of the hallway).
+  final bool flip;
+
+  /// Floor decals (rugs, mats) and wall-mounted items draw under avatars.
+  bool get isFlat =>
+      type == PropType.rug || type == PropType.entranceMat || type == PropType.memoryWall;
+
+  bool covers(GridPoint p) => p.x >= at.x && p.x < at.x + w && p.y >= at.y && p.y < at.y + h;
+
+  /// Centre of the footprint in grid units.
+  (double, double) get center => (at.x + (w - 1) / 2, at.y + (h - 1) / 2);
 }
 
 /// A bedroom door: the door tile, the hallway tile in front of it (doorbell,
@@ -74,7 +105,7 @@ class Door {
 ///  y 1..6    | Sitting  | H |  Play   |   open entrances
 ///  y 8..12   | Bed A    D H D  Bed C  |   doors face the hallway
 ///  y 14..18  | Bed B    D H D  Bed D  |
-///  y 19      |          | E |         |   E = main entrance
+///  y 19      |__________ E __________|   E = main entrance (gap in the front wall)
 /// ```
 class PgLayout {
   PgLayout() {
@@ -82,10 +113,10 @@ class PgLayout {
   }
 
   static const int width = 19;
-  static const int height = 21;
+  static const int height = 20;
 
   /// Where everyone arrives.
-  static const entrance = GridPoint(9, 19);
+  static const entrance = GridPoint(9, 18);
 
   final _tiles = List.generate(height, (_) => List.filled(width, TileType.wall));
   final _rooms = List.generate(height, (_) => List<RoomId?>.filled(width, null));
@@ -117,7 +148,7 @@ class PgLayout {
   }
 
   void _build() {
-    _fill(8, 10, 1, 19, RoomId.hallway);
+    _fill(8, 10, 1, 18, RoomId.hallway);
     _fill(1, 6, 1, 6, RoomId.sittingRoom);
     _fill(12, 17, 1, 6, RoomId.playRoom);
     // Open entrances into the common rooms.
@@ -137,11 +168,25 @@ class PgLayout {
         GridPoint(left ? 8 : 10, doorY),
         GridPoint(left ? 6 : 12, doorY),
       );
-      final far = left ? x0 : x1, near = left ? x1 : x0;
-      props
-        ..add(Prop(PropType.bed, GridPoint(far, y0), room: room))
-        ..add(Prop(PropType.desk, GridPoint(far, y0 + 4), room: room))
-        ..add(Prop(PropType.telephone, GridPoint(near, y0), room: room));
+      // Mirror x for rooms on the right so both sides read the same way.
+      int mx(int dx) => left ? x0 + dx : x1 - dx;
+      final flip = !left;
+      props.addAll([
+        Prop(PropType.bed, GridPoint(mx(0), y0), room: room, h: 2, flip: flip),
+        Prop(PropType.telephone, GridPoint(mx(1), y0), room: room, flip: flip),
+        Prop(PropType.wardrobe, GridPoint(mx(0), y0 + 4), room: room, flip: flip),
+        Prop(PropType.desk, GridPoint(mx(3), y0), room: room, flip: flip),
+        Prop(PropType.plant, GridPoint(mx(5), y0), room: room),
+        Prop(
+          PropType.rug,
+          GridPoint(left ? mx(2) : mx(3), y0 + 2),
+          room: room,
+          w: 2,
+          h: 2,
+          blocking: false,
+        ),
+        Prop(PropType.bookshelf, GridPoint(mx(3), y0 + 4), room: room, flip: flip),
+      ]);
     }
 
     bedroom(RoomId.bedroomA, left: true, y0: 8);
@@ -150,22 +195,34 @@ class PgLayout {
     bedroom(RoomId.bedroomD, left: false, y0: 14);
 
     props.addAll(const [
-      Prop(PropType.memoryWall, GridPoint(2, 1), room: RoomId.sittingRoom),
-      Prop(PropType.memoryWall, GridPoint(3, 1), room: RoomId.sittingRoom),
-      Prop(PropType.memoryWall, GridPoint(4, 1), room: RoomId.sittingRoom),
-      Prop(PropType.tv, GridPoint(1, 4), room: RoomId.sittingRoom),
-      Prop(PropType.soundSystem, GridPoint(1, 6), room: RoomId.sittingRoom),
-      Prop(PropType.sofa, GridPoint(4, 4), room: RoomId.sittingRoom),
-      Prop(PropType.sofa, GridPoint(4, 5), room: RoomId.sittingRoom),
-      Prop(PropType.ticTacToe, GridPoint(14, 2), room: RoomId.playRoom),
+      // Sitting room: TV wall on the left, sofa facing it, memory board on the back wall.
+      Prop(PropType.rug, GridPoint(2, 2), room: RoomId.sittingRoom, w: 3, h: 4, blocking: false),
+      Prop(PropType.memoryWall, GridPoint(2, 1), room: RoomId.sittingRoom, w: 3, blocking: false),
+      Prop(PropType.tv, GridPoint(1, 3), room: RoomId.sittingRoom, h: 2),
+      Prop(PropType.soundSystem, GridPoint(1, 5), room: RoomId.sittingRoom),
+      Prop(PropType.plant, GridPoint(1, 1), room: RoomId.sittingRoom),
+      Prop(PropType.coffeeTable, GridPoint(3, 3), room: RoomId.sittingRoom, h: 2),
+      Prop(PropType.sofa, GridPoint(5, 2), room: RoomId.sittingRoom, h: 3),
+      Prop(PropType.armchair, GridPoint(3, 6), room: RoomId.sittingRoom),
+      Prop(PropType.plant, GridPoint(6, 6), room: RoomId.sittingRoom),
+      // Playroom.
+      Prop(PropType.rug, GridPoint(13, 2), room: RoomId.playRoom, w: 3, h: 3, blocking: false),
+      Prop(PropType.toyShelf, GridPoint(12, 1), room: RoomId.playRoom),
+      Prop(PropType.ticTacToe, GridPoint(14, 3), room: RoomId.playRoom),
       Prop(PropType.scribble, GridPoint(17, 2), room: RoomId.playRoom),
       Prop(PropType.numberGuess, GridPoint(15, 5), room: RoomId.playRoom),
+      Prop(PropType.beanBag, GridPoint(13, 5), room: RoomId.playRoom),
+      Prop(PropType.beanBag, GridPoint(16, 4), room: RoomId.playRoom),
       Prop(PropType.telephone, GridPoint(17, 6), room: RoomId.playRoom),
+      Prop(PropType.plant, GridPoint(17, 1), room: RoomId.playRoom),
+      // Hallway.
+      Prop(PropType.plant, GridPoint(8, 1), room: RoomId.hallway),
+      Prop(PropType.plant, GridPoint(10, 1), room: RoomId.hallway),
       Prop(PropType.entranceMat, entrance, room: RoomId.hallway, blocking: false),
     ]);
   }
 
-  bool _blockedByProp(GridPoint p) => props.any((prop) => prop.blocking && prop.at == p);
+  bool _blockedByProp(GridPoint p) => props.any((prop) => prop.blocking && prop.covers(p));
 
   /// Whether an avatar may stand on [p]. Doors are passable only when
   /// [canPassDoor] says so.
@@ -182,9 +239,20 @@ class PgLayout {
 
   /// Props within [radius] tiles of a continuous grid position, nearest first.
   List<Prop> propsNear(double gx, double gy, {double radius = 1.5}) {
-    double d(Prop p) => sqrt(pow(p.at.x - gx, 2) + pow(p.at.y - gy, 2));
-    final near = props.where((p) => p.type != PropType.entranceMat && d(p) <= radius).toList()
-      ..sort((a, b) => d(a).compareTo(d(b)));
+    // Distance to the nearest tile of the footprint.
+    double d(Prop p) {
+      final cx = gx.clamp(p.at.x.toDouble(), (p.at.x + p.w - 1).toDouble());
+      final cy = gy.clamp(p.at.y.toDouble(), (p.at.y + p.h - 1).toDouble());
+      return sqrt(pow(cx - gx, 2) + pow(cy - gy, 2));
+    }
+
+    final near =
+        props
+            .where(
+              (p) => p.type != PropType.entranceMat && p.type != PropType.rug && d(p) <= radius,
+            )
+            .toList()
+          ..sort((a, b) => d(a).compareTo(d(b)));
     return near;
   }
 

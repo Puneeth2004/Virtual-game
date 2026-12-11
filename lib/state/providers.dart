@@ -147,6 +147,70 @@ class DoorsNotifier extends Notifier<Map<RoomId, DoorPass>> {
 
 final doorsProvider = NotifierProvider<DoorsNotifier, Map<RoomId, DoorPass>>(DoorsNotifier.new);
 
+// ---- Door notes ------------------------------------------------------------
+
+class DoorNote {
+  const DoorNote({
+    required this.id,
+    required this.authorId,
+    required this.authorName,
+    required this.text,
+  });
+  final int id;
+  final String authorId;
+  final String authorName;
+  final String text;
+}
+
+/// Short signed notes on bedroom doors. Anyone can leave one, even when the
+/// owner is offline; writers remove their own, owners clear their door.
+class DoorNotesNotifier extends Notifier<Map<RoomId, List<DoorNote>>> {
+  static const maxLength = 140;
+  var _nextId = 1;
+
+  @override
+  Map<RoomId, List<DoorNote>> build() => {
+    RoomId.bedroomC: [
+      DoorNote(
+        id: _nextId++,
+        authorId: 'ravi',
+        authorName: 'Ravi',
+        text: 'Chai at 5? Bring the carrom coins!',
+      ),
+    ],
+  };
+
+  void add(RoomId room, Me me, String text) {
+    final t = text.trim();
+    if (t.isEmpty) return;
+    final note = DoorNote(
+      id: _nextId++,
+      authorId: me.userId,
+      authorName: me.displayName,
+      text: t.length > maxLength ? t.substring(0, maxLength) : t,
+    );
+    state = {
+      ...state,
+      room: [...?state[room], note],
+    };
+  }
+
+  /// Writers can remove their own note; the room owner can remove any.
+  bool canRemove(RoomId room, DoorNote note, String userId, RoomId? myRoom) =>
+      note.authorId == userId || myRoom == room;
+
+  void remove(RoomId room, int id) => state = {
+    ...state,
+    room: [...?state[room]]..removeWhere((n) => n.id == id),
+  };
+
+  void clear(RoomId room) => state = {...state, room: const []};
+}
+
+final doorNotesProvider = NotifierProvider<DoorNotesNotifier, Map<RoomId, List<DoorNote>>>(
+  DoorNotesNotifier.new,
+);
+
 // ---- Where the local player is and what they can do ----------------------
 
 enum ActionKind {
@@ -163,9 +227,12 @@ enum ActionKind {
 }
 
 class NearbyAction {
-  const NearbyAction(this.kind, {this.room});
+  const NearbyAction(this.kind, {this.room, this.prop});
   final ActionKind kind;
   final RoomId? room;
+
+  /// The furniture this action is about, if any (e.g. which sofa to sit on).
+  final Prop? prop;
 
   @override
   bool operator ==(Object other) =>
@@ -175,9 +242,12 @@ class NearbyAction {
 }
 
 class PlayerLocation {
-  const PlayerLocation({required this.room, this.action});
+  const PlayerLocation({required this.room, this.action, this.atDoor});
   final RoomId? room;
   final NearbyAction? action;
+
+  /// Bedroom whose door the player is standing at (for door notes).
+  final RoomId? atDoor;
 }
 
 class PlayerLocationNotifier extends Notifier<PlayerLocation> {
@@ -185,7 +255,11 @@ class PlayerLocationNotifier extends Notifier<PlayerLocation> {
   PlayerLocation build() => const PlayerLocation(room: RoomId.hallway);
 
   void update(PlayerLocation location) {
-    if (location.room != state.room || location.action != state.action) state = location;
+    if (location.room != state.room ||
+        location.action != state.action ||
+        location.atDoor != state.atDoor) {
+      state = location;
+    }
   }
 }
 

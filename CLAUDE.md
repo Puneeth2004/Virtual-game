@@ -66,7 +66,13 @@ routines, group voting. The campfire idea is not committed.
 ## Product decisions
 
 - Rooms can be decorated freely (no currency or unlock gates).
-- Isometric view kept (no earlier art exists to match). Placeholder art is drawn with Canvas.
+- Isometric view kept. Art direction: Mahitha's style reference (`/mnt/project-files/reference/style-reference.png`
+  in the project files): a warm, cozy illustrated cutaway with wood floors, papered walls, wooden doors with
+  number plates, furnished rooms, rugs, plants and chibi characters with speech bubbles. The blueprint photo is
+  `/mnt/project-files/reference/blueprint.jpg`.
+- All art is drawn procedurally with Canvas through `IsoPen` (`lib/game/art/`), so there are no image assets
+  yet. Back walls are tall, interior walls are half height, and the front edge is a low brick lip so rooms
+  read as a cutaway. A closed bedroom shows a low shingled cover with a lock instead of its interior.
 
 ## Code map
 
@@ -78,10 +84,11 @@ lib/
   game/characters.dart           character presets
   game/schedule.dart             shared offline routine on local time
   game/friends_pg_game.dart      FlameGame + world: joystick movement, door rules, nearby actions
-  game/components/               floor (hidden interiors), walls/doors, props, avatar + speech bubble
+  game/art/                      IsoPen drawing kit, warm palette, chibi character painter
+  game/components/               ground, floors, cutaway walls, roofs, doors, furniture, avatar + speech bubble
   state/providers.dart           Riverpod: services, me, residents, doors, location, voice
   services/services.dart         Auth / Realtime / Push / Voice interfaces + stubs
-  ui/                            HUD, joystick, minimap, character picker
+  ui/                            HUD (action button, door notes, voice bar), joystick, minimap, character picker
 test/                            layout, schedule, claiming, doors, voice
 ```
 
@@ -96,5 +103,6 @@ flutter test
 
 ## Conventions
 
-- Placeholder art is drawn with Canvas; replace with sprites under `assets/` later.
+- Keep new art in the same warm palette (`Palette`) and draw it through `IsoPen` in tile-local coordinates.
+- Web builds opened with `?a11y` turn on the accessibility tree, which automated play-throughs use to find buttons.
 - Keep `flutter analyze` clean and add tests for new rules in `test/`.

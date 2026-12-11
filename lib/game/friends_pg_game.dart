@@ -8,9 +8,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../state/providers.dart';
 import 'components/avatar_component.dart';
-import 'components/block_component.dart';
-import 'components/floor_component.dart';
+import 'art/palette.dart';
+import 'components/door_component.dart';
+import 'components/environment.dart';
 import 'components/prop_component.dart';
+import 'iso.dart';
 import 'pg_layout.dart';
 import 'schedule.dart';
 
@@ -31,11 +33,30 @@ class FriendsPgGame extends FlameGame<PgWorld> {
   PgLayout get layout => container.read(layoutProvider);
 
   @override
-  Color backgroundColor() => const Color(0xFF2B2D42);
+  Color backgroundColor() => Palette.background;
+
+  static const playZoom = 1.15;
+  static const overviewZoom = 0.42;
+
+  /// True while showing the whole building (tap the minimap to toggle).
+  final overview = ValueNotifier<bool>(false);
 
   @override
   Future<void> onLoad() async {
-    camera.viewfinder.zoom = 1.0;
+    camera.viewfinder.zoom = playZoom;
+  }
+
+  void toggleOverview() {
+    overview.value = !overview.value;
+    if (overview.value) {
+      camera.stop();
+      camera.viewfinder
+        ..zoom = overviewZoom
+        ..position = gridToWorld(PgLayout.width / 2 - 0.5, PgLayout.height / 2 + 0.5);
+    } else {
+      camera.viewfinder.zoom = playZoom;
+      camera.follow(world.player);
+    }
   }
 
   /// Show a chat bubble above the local player.
@@ -79,11 +100,25 @@ class PgWorld extends World with HasGameReference<FriendsPgGame> {
 
   @override
   Future<void> onLoad() async {
-    add(FloorComponent(layout, isRevealed: isRevealed));
+    add(GroundComponent());
+    add(FloorComponent(layout));
     for (var y = 0; y < PgLayout.height; y++) {
       for (var x = 0; x < PgLayout.width; x++) {
         if (layout.tileAt(x, y) == TileType.wall && _touchesFloor(x, y)) {
-          add(WallComponent(GridPoint(x, y)));
+          add(WallComponent(GridPoint(x, y), layout));
+        }
+        final room = layout.roomAt(x, y);
+        if (room != null && room.isBedroom && layout.tileAt(x, y) == TileType.floor) {
+          final door = layout.doors[room]!;
+          final centerX = (door.inside.x + (door.inside.x < 9 ? 1 : 17)) ~/ 2;
+          add(
+            RoofComponent(
+              GridPoint(x, y),
+              room,
+              isRevealed: isRevealed,
+              isCenter: x == centerX && y == door.inside.y,
+            ),
+          );
         }
       }
     }
@@ -119,7 +154,7 @@ class PgWorld extends World with HasGameReference<FriendsPgGame> {
   /// Door labels, plus an avatar for every other resident.
   void _syncResidents(Map<RoomId, Resident> residents) {
     for (final e in _doors.entries) {
-      e.value.label = residents[e.key]?.displayName ?? 'Vacant';
+      e.value.ownerName = residents[e.key]?.displayName ?? 'Vacant';
     }
     for (final e in residents.entries) {
       final r = e.value;
@@ -147,26 +182,23 @@ class PgWorld extends World with HasGameReference<FriendsPgGame> {
       final activity = offlineActivityAt(DateTime.now().toUtc(), e.value.utcOffset);
       avatar
         ..teleportTo(_spotFor(e.key, activity))
-        ..status = 'Offline · ${activity.emoji} ${activity.label}';
+        ..status = 'Offline · ${activity.emoji} ${activity.label}'
+        ..sitting = activity == OfflineActivity.working;
     }
   }
 
+  /// Where an offline friend stands for each activity (mirrored for rooms
+  /// on the right of the hallway).
   GridPoint _spotFor(RoomId room, OfflineActivity activity) {
-    final props = layout.props.where((p) => p.room == room);
-    GridPoint beside(PropType t) {
-      final at = props.firstWhere((p) => p.type == t).at;
-      final inside = layout.doors[room]!.inside;
-      // One step from the prop toward the door side of the room.
-      return GridPoint(at.x + (inside.x > at.x ? 1 : -1), at.y);
-    }
-
+    final door = layout.doors[room]!;
+    final left = door.inside.x < 9;
+    final y0 = door.inside.y - 2;
+    int mx(int dx) => left ? 1 + dx : 17 - dx;
     return switch (activity) {
-      OfflineActivity.sleeping => beside(PropType.bed),
-      OfflineActivity.working => beside(PropType.desk),
-      OfflineActivity.yoga || OfflineActivity.eating => GridPoint(
-        (layout.doors[room]!.inside.x + beside(PropType.bed).x) ~/ 2,
-        layout.doors[room]!.inside.y,
-      ),
+      OfflineActivity.sleeping => GridPoint(mx(1), y0 + 1),
+      OfflineActivity.working => GridPoint(mx(3), y0 + 1),
+      OfflineActivity.yoga => GridPoint(left ? mx(2) : mx(3), y0 + 2),
+      OfflineActivity.eating => GridPoint(mx(1), y0 + 3),
     };
   }
 
@@ -192,9 +224,12 @@ class PgWorld extends World with HasGameReference<FriendsPgGame> {
       }
     }
     // Doors look open while a pass is live or the owner is at their door.
+    final notes = container.read(doorNotesProvider);
     for (final e in _doors.entries) {
       final ownerNear = e.key == mine && _dist(player, e.value.door.tile) < 1.6;
-      e.value.isOpen = passes.containsKey(e.key) || ownerNear;
+      e.value
+        ..isOpen = passes.containsKey(e.key) || ownerNear
+        ..noteCount = notes[e.key]?.length ?? 0;
     }
 
     // Leaving the playroom drops you from its group call.
@@ -205,7 +240,9 @@ class PgWorld extends World with HasGameReference<FriendsPgGame> {
 
     container
         .read(playerLocationProvider.notifier)
-        .update(PlayerLocation(room: here, action: _nearbyAction(passes)));
+        .update(PlayerLocation(room: here, action: _nearbyAction(passes), atDoor: _doorAt()));
+    player.talking =
+        voice.inCall && voice.micOn && (DateTime.now().millisecondsSinceEpoch ~/ 1400).isEven;
     game.playerGrid.value = Offset(player.gx, player.gy);
   }
 
@@ -228,6 +265,24 @@ class PgWorld extends World with HasGameReference<FriendsPgGame> {
   double _dist(AvatarComponent a, GridPoint p) =>
       math.sqrt(math.pow(a.gx - p.x, 2) + math.pow(a.gy - p.y, 2));
 
+  /// The bedroom door the player is standing in front of (hallway side).
+  RoomId? _doorAt() {
+    for (final door in layout.doors.values) {
+      if (_dist(player, door.outside) <= 1.2) return door.room;
+    }
+    return null;
+  }
+
+  /// Sit on the nearest sofa, armchair or bean bag.
+  void sitNear(Prop seat) {
+    final (cx, cy) = seat.center;
+    player
+      ..gx = cx
+      ..gy = cy
+      ..sitting = true
+      ..facingFront = true;
+  }
+
   NearbyAction? _nearbyAction(Map<RoomId, DoorPass> passes) {
     final residents = container.read(residentsProvider);
     for (final door in layout.doors.values) {
@@ -246,13 +301,15 @@ class PgWorld extends World with HasGameReference<FriendsPgGame> {
         PropType.memoryWall => ActionKind.memoryWall,
         PropType.tv => ActionKind.tv,
         PropType.soundSystem => ActionKind.soundSystem,
-        PropType.sofa => ActionKind.sofa,
+        PropType.sofa || PropType.armchair || PropType.beanBag => ActionKind.sofa,
         PropType.ticTacToe => ActionKind.ticTacToe,
         PropType.scribble => ActionKind.scribble,
         PropType.numberGuess => ActionKind.numberGuess,
         _ => null,
       };
-      if (kind != null && isRevealed(prop.room)) return NearbyAction(kind, room: prop.room);
+      if (kind != null && isRevealed(prop.room)) {
+        return NearbyAction(kind, room: prop.room, prop: prop);
+      }
     }
     return null;
   }

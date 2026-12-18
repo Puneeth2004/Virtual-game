@@ -1,4 +1,6 @@
 import 'package:flame/game.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +12,11 @@ import 'ui/hud.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Web builds opened with ?a11y turn the accessibility tree on (used for
+  // screen readers and automated play-throughs).
+  if (kIsWeb && Uri.base.queryParameters.containsKey('a11y')) {
+    SemanticsBinding.instance.ensureSemantics();
+  }
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.landscapeLeft,
     DeviceOrientation.landscapeRight,
@@ -33,7 +40,7 @@ class FriendsPgApp extends ConsumerWidget {
     return MaterialApp(
       title: 'Frnds PG',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: const Color(0xFFE57373), useMaterial3: true),
+      theme: ThemeData(colorSchemeSeed: const Color(0xFFD9733F), useMaterial3: true),
       home: chosen ? _PgScreen(container: container) : const CharacterPicker(),
     );
   }

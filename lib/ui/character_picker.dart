@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../game/art/chibi_painter.dart';
 import '../game/characters.dart';
 import '../state/providers.dart';
 
@@ -28,7 +29,7 @@ class _CharacterPickerState extends ConsumerState<CharacterPicker> {
     final taken = ref.watch(residentsProvider).values.map((r) => r.preset.id).toSet();
     final ready = _picked != null && _name.text.trim().isNotEmpty;
     return Scaffold(
-      backgroundColor: const Color(0xFF2B2D42),
+      backgroundColor: const Color(0xFFF4E9D8),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -38,7 +39,8 @@ class _CharacterPickerState extends ConsumerState<CharacterPicker> {
               children: [
                 Text(
                   'Move into Frnds PG',
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: Colors.white),
+                  style: Theme.of(context).textTheme.headlineSmall
+                      ?.copyWith(color: const Color(0xFF6E4527), fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 12),
                 SizedBox(
@@ -46,10 +48,10 @@ class _CharacterPickerState extends ConsumerState<CharacterPicker> {
                   child: TextField(
                     controller: _name,
                     onChanged: (_) => setState(() {}),
-                    style: const TextStyle(color: Colors.white),
+                    style: const TextStyle(color: Color(0xFF3E2723)),
                     decoration: const InputDecoration(
                       labelText: 'Display name',
-                      labelStyle: TextStyle(color: Colors.white70),
+                      labelStyle: TextStyle(color: Color(0xFF9A6B45)),
                     ),
                   ),
                 ),
@@ -108,28 +110,54 @@ class _PresetCard extends StatelessWidget {
         width: 96,
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.08),
+          color: const Color(0xFFFFF6E6),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: selected ? Colors.amber : Colors.transparent, width: 3),
+          border: Border.all(
+            color: selected ? const Color(0xFFD9733F) : const Color(0xFFE6D3B8),
+            width: 3,
+          ),
         ),
         child: Column(
           children: [
-            CircleAvatar(radius: 14, backgroundColor: preset.hair),
-            Container(
-              width: 26,
-              height: 30,
-              margin: const EdgeInsets.only(top: 2),
-              color: preset.outfit,
+            SizedBox(width: 70, height: 84, child: CustomPaint(painter: _ChibiPreview(preset))),
+            const SizedBox(height: 4),
+            Text(
+              taken ? 'Taken' : preset.name,
+              style: const TextStyle(color: Color(0xFF6E4527), fontWeight: FontWeight.w700),
             ),
-            const SizedBox(height: 6),
-            Text(taken ? 'Taken' : preset.name, style: const TextStyle(color: Colors.white)),
             Text(
               preset.gender == Gender.female ? 'Female' : 'Male',
-              style: const TextStyle(color: Colors.white54, fontSize: 11),
+              style: const TextStyle(color: Color(0xFF9A6B45), fontSize: 11),
             ),
           ],
         ),
       ),
     ),
   );
+}
+
+class _ChibiPreview extends CustomPainter {
+  _ChibiPreview(this.preset);
+  final CharacterPreset preset;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas
+      ..translate(size.width / 2, size.height - 4)
+      ..scale(1.3);
+    paintChibi(
+      canvas,
+      preset,
+      front: true,
+      right: true,
+      walk: 0,
+      moving: false,
+      sitting: false,
+      talking: false,
+      t: 1,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ChibiPreview old) => old.preset != preset;
 }

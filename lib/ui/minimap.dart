@@ -1,21 +1,24 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../game/components/floor_component.dart';
+import '../game/art/palette.dart';
 import '../game/pg_layout.dart';
 
 /// Small top-down map of the whole building with the player's dot.
 class Minimap extends StatelessWidget {
-  const Minimap({super.key, required this.layout, required this.player, this.cell = 6});
+  const Minimap({super.key, required this.layout, required this.player, this.cell = 6, this.onTap});
   final PgLayout layout;
   final ValueListenable<Offset> player;
   final double cell;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => ClipRRect(
+  Widget build(BuildContext context) => GestureDetector(onTap: onTap, child: _map());
+
+  Widget _map() => ClipRRect(
     borderRadius: BorderRadius.circular(8),
     child: Container(
-      color: Colors.black54,
+      color: const Color(0xCC6E4527),
       padding: const EdgeInsets.all(4),
       child: ValueListenableBuilder<Offset>(
         valueListenable: player,
@@ -43,7 +46,7 @@ class _MinimapPainter extends CustomPainter {
         if (t == TileType.wall) continue;
         paint.color = t == TileType.door
             ? const Color(0xFF8D6E63)
-            : roomFloorColors[layout.roomAt(x, y)] ?? Colors.grey;
+            : Palette.floor[layout.roomAt(x, y)] ?? Colors.grey;
         canvas.drawRect(Rect.fromLTWH(x * cell, y * cell, cell, cell), paint);
       }
     }

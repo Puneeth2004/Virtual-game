@@ -221,6 +221,9 @@ enum ActionKind {
   tv,
   soundSystem,
   sofa,
+
+  /// Shown instead of every other action while the player is seated.
+  stand,
   ticTacToe,
   scribble,
   numberGuess,

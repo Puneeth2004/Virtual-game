@@ -249,7 +249,8 @@ class PgWorld extends World with HasGameReference<FriendsPgGame> {
   void _move(double dt) {
     final j = game.joystick;
     final mag = math.min(1.0, j.distance);
-    if (mag < 0.1) {
+    // A seated player only moves again after pressing Stand up.
+    if (mag < 0.1 || player.sitting) {
       player.moveBy(0, 0, (_) => true);
       return;
     }
@@ -273,8 +274,14 @@ class PgWorld extends World with HasGameReference<FriendsPgGame> {
     return null;
   }
 
-  /// Sit on the nearest sofa, armchair or bean bag.
+  /// Where the player stood before sitting, so Stand up can put them back.
+  (double, double)? _standSpot;
+
+  /// Sit on the nearest sofa, armchair or bean bag. The seat itself isn't
+  /// walkable, so the joystick is ignored until [standUp].
   void sitNear(Prop seat) {
+    if (player.sitting) return;
+    _standSpot = (player.gx, player.gy);
     final (cx, cy) = seat.center;
     player
       ..gx = cx
@@ -283,7 +290,21 @@ class PgWorld extends World with HasGameReference<FriendsPgGame> {
       ..facingFront = true;
   }
 
+  /// Get up and step back to where the player stood before sitting.
+  void standUp() {
+    if (!player.sitting) return;
+    final spot = _standSpot;
+    if (spot != null) {
+      player
+        ..gx = spot.$1
+        ..gy = spot.$2;
+    }
+    _standSpot = null;
+    player.sitting = false;
+  }
+
   NearbyAction? _nearbyAction(Map<RoomId, DoorPass> passes) {
+    if (player.sitting) return NearbyAction(ActionKind.stand, room: currentRoom);
     final residents = container.read(residentsProvider);
     for (final door in layout.doors.values) {
       if (_dist(player, door.outside) > 1.2) continue;

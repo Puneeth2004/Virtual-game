@@ -43,7 +43,8 @@ class AvatarComponent extends PositionComponent {
   bool facingFront = true;
   bool facingRight = true;
 
-  /// Sitting pose (e.g. on a sofa). Moving stands the avatar back up.
+  /// Sitting pose (e.g. on a sofa). A seated player stays put until they
+  /// press Stand up.
   bool sitting = false;
 
   GridPoint get tile => GridPoint(gx.round(), gy.round());
@@ -58,7 +59,6 @@ class AvatarComponent extends PositionComponent {
   void moveBy(double dx, double dy, bool Function(GridPoint tile) canStand) {
     _moving = dx != 0 || dy != 0;
     if (_moving) {
-      sitting = false;
       // Grid delta -> screen direction.
       final sx = dx - dy, sy = dx + dy;
       if (sx.abs() > 1e-6) facingRight = sx > 0;

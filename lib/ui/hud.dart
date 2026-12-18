@@ -174,6 +174,7 @@ class _ActionButton extends ConsumerWidget {
     ActionKind.tv => (Icons.tv, 'TV'),
     ActionKind.soundSystem => (Icons.speaker, 'Sound system'),
     ActionKind.sofa => (Icons.weekend, 'Sit'),
+    ActionKind.stand => (Icons.accessibility_new, 'Stand up'),
     ActionKind.ticTacToe => (Icons.grid_3x3, 'Tic-tac-toe'),
     ActionKind.scribble => (Icons.brush, 'Scribble'),
     ActionKind.numberGuess => (Icons.pin, 'Number Guessing'),
@@ -205,6 +206,8 @@ class _ActionButton extends ConsumerWidget {
         }
       case ActionKind.sofa:
         game.world.sitNear(a.prop!);
+      case ActionKind.stand:
+        game.world.standUp();
       case ActionKind.memoryWall:
       case ActionKind.tv:
       case ActionKind.soundSystem:
